@@ -36,7 +36,7 @@ function createUser() {
     document.getElementById("result").innerText = JSON.stringify(data);
   })
   .catch(err => {
-    console.error(err);
+    document.getElementById("result").innerText = "Error creating user";  
   });
 }
 </script>
