@@ -8,19 +8,25 @@ import (
 )
 
 type User struct {
-	ID       int    `json:"id"`
-	Name     string `json:"name"`
-	Email    string `json:"email"`
-	Password string `json:"password"`
+	ID       int
+	Name     string
+	Email    string
+	Password string
+}
+
+type SafeUser struct {
+	ID    int    `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
 }
 
 type UserManager struct {
-	Users   []User
-	UserMap map[string]User
+	Users   []SafeUser
+	UserMap map[string]SafeUser
 }
 
 var users []User
-var userMap map[string]User
+var userMap map[string]SafeUser
 
 func jsonResponse(w http.ResponseWriter, status int, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
@@ -37,52 +43,47 @@ func errorResponse(w http.ResponseWriter, status int, message string) {
 func createUser(w http.ResponseWriter, r *http.Request) {
 	// method check
 	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		errorResponse(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-	var user User
+	var u User
 	// decode the request body into the user struct
-	err := json.NewDecoder(r.Body).Decode(&user)
-	if err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&u); err != nil {
+		errorResponse(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 
-	if len(users) > 0 {
-		user.ID = users[len(users)-1].ID + 1
-	}else {
-		user.ID = 1
-	}	
-
-
-	//validation check
-	if user.Name == "" {
-		errorResponse(w, http.StatusBadRequest, "Name is required")
+	//validations
+	if u.Name == "" || u.Email == "" || u.Password == "" {
+		errorResponse(w, http.StatusBadRequest, "All fields are required")
 		return
 	}
 
-	if user.Email == "" {
-		errorResponse(w, http.StatusBadRequest, "Email is required")
-		return
-	}
-
-	if user.Password == "" {
-		errorResponse(w, http.StatusBadRequest, "Password is required")
-		return
-	}
-
-	// duplicate email check
-	for _, u := range users {
-		if u.Email == user.Email {
-			errorResponse(w, http.StatusBadRequest, "User with this email already exists")
+	//duplicate email check
+	for _, user := range users {
+		if user.Email == u.Email {
+			errorResponse(w, http.StatusBadRequest, "Email already exists")
 			return
 		}
 	}
-	users = append(users, user)
+
+	//assign ID
+	if len(users) > 0 {
+		u.ID = users[len(users)-1].ID + 1
+	} else {
+		u.ID = 1
+	}
+
+	users = append(users, u)
 	saveUsers()
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(user)
+	//return safe response
+	safe := SafeUser{
+		ID:    u.ID,
+		Name:  u.Name,
+		Email: u.Email,
+	}
+	jsonResponse(w, http.StatusCreated, safe)
 }
 
 func getUsers(w http.ResponseWriter, r *http.Request) {
@@ -91,9 +92,15 @@ func getUsers(w http.ResponseWriter, r *http.Request) {
 		errorResponse(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(users)
+	var safe []SafeUser
+	for _, u := range users {
+		safe = append(safe, SafeUser{
+			ID:    u.ID,
+			Name:  u.Name,
+			Email: u.Email,
+		})
+	}
+	jsonResponse(w, http.StatusOK, safe)
 }
 
 func login(w http.ResponseWriter, r *http.Request) {
@@ -103,9 +110,12 @@ func login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var input User
-	err := json.NewDecoder(r.Body).Decode(&input)
-	if err != nil {
+	var input struct{
+		Email string `json:"email"`
+		Password string `json:"password"`
+	}
+
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		errorResponse(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
@@ -118,9 +128,10 @@ func login(w http.ResponseWriter, r *http.Request) {
 	//check user
 	for _, u := range users {
 		if u.Email == input.Email && u.Password == input.Password {
-			w.Header().Set("Content-Type", "application/json")
-			// json.NewEncoder(w).Encode(u)
-			json.NewEncoder(w).Encode(map[string]string{"message": "Login successful", "user": u.Name})
+			jsonResponse(w,http.StatusOK,map[string]string{
+				"message": "Login successful",
+				"user": u.Name,
+			})
 			return
 		}
 	}
@@ -131,11 +142,13 @@ func login(w http.ResponseWriter, r *http.Request) {
 func saveUsers() {
 	data, err := json.Marshal(users)
 	if err != nil {
-		errorResponse(nil, http.StatusInternalServerError, "Error saving users")
 		fmt.Println("Error saving users:", err)
 		return
 	}
-	os.WriteFile("users.json", data, 0644)
+
+	if err := os.WriteFile("users.json", data, 0644); err != nil {
+		fmt.Println("Error writing users to file:", err)
+	}
 }
 
 func loadUsers() {
